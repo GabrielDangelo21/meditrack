@@ -1,0 +1,5 @@
+{
+  "name": "Extrator de Receitas Médicas",
+  "description": "Aplicativo para extração estruturada de dados de tratamentos médicos a partir de relatos ou transcrições, focado em privacidade e precisão.",
+  "requestFramePermissions": []
+}
