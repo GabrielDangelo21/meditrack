@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Pill, Activity, Clock, Calendar, Pencil, X, Check, Save, Search, History, Plus, Home, ChevronLeft, Trash2, PlusCircle, Database } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Pill, Activity, Clock, Calendar, Pencil, X, Check, Save, Search, History, Plus, Home, ChevronLeft, Trash2, PlusCircle, Database, Edit3, CheckCircle2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface Medicamento {
@@ -14,18 +14,25 @@ interface TratamentoSalvo {
   id: string;
   nome: string;
   data: string;
+  dataFim?: string;
   medicamentos: Medicamento[];
+  status?: 'active' | 'finished';
 }
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'create' | 'history' | 'medications'>('home');
+  const [view, setView] = useState<'home' | 'create' | 'history' | 'medications' | 'details'>('home');
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editedMedication, setEditedMedication] = useState<Medicamento | null>(null);
   
   // New state for saving and history
   const [tratamentoNome, setTratamentoNome] = useState('');
+  const [tratamentoDataInicio, setTratamentoDataInicio] = useState(new Date().toISOString().split('T')[0]);
+  const [tratamentoDataFim, setTratamentoDataFim] = useState('');
   const [tratamentosSalvos, setTratamentosSalvos] = useState<TratamentoSalvo[]>([]);
   const [termoBusca, setTermoBusca] = useState('');
+  const [selectedTreatment, setSelectedTreatment] = useState<TratamentoSalvo | null>(null);
+  const [isEditingTreatment, setIsEditingTreatment] = useState(false);
+  const [erro, setErro] = useState('');
 
   // State for Medication Registry
   const [medicamentosCadastrados, setMedicamentosCadastrados] = useState<string[]>([]);
@@ -41,6 +48,8 @@ export default function App() {
     duracao: '',
     finalidade: ''
   });
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Load data from localStorage on mount
   useEffect(() => {
@@ -120,6 +129,11 @@ export default function App() {
       duracao: '',
       finalidade: ''
     });
+
+    // Keep focus on name input
+    setTimeout(() => {
+      nameInputRef.current?.focus();
+    }, 0);
   };
 
   const removerMedicamentoLista = (index: number) => {
@@ -130,41 +144,146 @@ export default function App() {
   const salvarTratamento = () => {
     if (novosMedicamentos.length === 0 || !tratamentoNome.trim()) return;
 
-    const novoTratamento: TratamentoSalvo = {
-      id: crypto.randomUUID(),
-      nome: tratamentoNome,
-      data: new Date().toISOString(),
-      medicamentos: novosMedicamentos
-    };
-
-    const novosTratamentos = [novoTratamento, ...tratamentosSalvos];
-    setTratamentosSalvos(novosTratamentos);
-    localStorage.setItem('tratamentos_medicos', JSON.stringify(novosTratamentos));
+    if (tratamentoDataFim && tratamentoDataInicio && tratamentoDataFim < tratamentoDataInicio) {
+      setErro("A data de término não pode ser anterior à data de início.");
+      return;
+    }
     
-    // Return to home and clear
-    setView('home');
-    setNovosMedicamentos([]);
-    setTratamentoNome('');
-    setManualMed({
-      nome: '',
-      dosagem: '',
-      frequencia: '',
-      duracao: '',
-      finalidade: ''
-    });
+    setErro('');
+
+    const dataInicio = tratamentoDataInicio 
+      ? new Date(tratamentoDataInicio).toISOString() 
+      : new Date().toISOString();
+
+    const dataFim = tratamentoDataFim
+      ? new Date(tratamentoDataFim).toISOString()
+      : undefined;
+
+    if (isEditingTreatment && selectedTreatment) {
+      // Update existing treatment
+      const updatedTratamentos = tratamentosSalvos.map(t => {
+        if (t.id === selectedTreatment.id) {
+          return {
+            ...t,
+            nome: tratamentoNome,
+            data: dataInicio,
+            dataFim: dataFim,
+            medicamentos: novosMedicamentos
+          };
+        }
+        return t;
+      });
+      
+      setTratamentosSalvos(updatedTratamentos);
+      localStorage.setItem('tratamentos_medicos', JSON.stringify(updatedTratamentos));
+      
+      // Update selected treatment view
+      const updatedTreatment = updatedTratamentos.find(t => t.id === selectedTreatment.id);
+      if (updatedTreatment) setSelectedTreatment(updatedTreatment);
+      
+      setIsEditingTreatment(false);
+      setView('details');
+    } else {
+      // Create new treatment
+      const novoTratamento: TratamentoSalvo = {
+        id: crypto.randomUUID(),
+        nome: tratamentoNome,
+        data: dataInicio,
+        dataFim: dataFim,
+        medicamentos: novosMedicamentos,
+        status: 'active'
+      };
+
+      const novosTratamentos = [novoTratamento, ...tratamentosSalvos];
+      setTratamentosSalvos(novosTratamentos);
+      localStorage.setItem('tratamentos_medicos', JSON.stringify(novosTratamentos));
+      
+      // Return to home and clear
+      setView('home');
+      setNovosMedicamentos([]);
+      setTratamentoNome('');
+      setTratamentoDataInicio(new Date().toISOString().split('T')[0]);
+      setTratamentoDataFim('');
+      setManualMed({
+        nome: '',
+        dosagem: '',
+        frequencia: '',
+        duracao: '',
+        finalidade: ''
+      });
+    }
   };
 
   const excluirTratamento = (id: string) => {
     const novosTratamentos = tratamentosSalvos.filter(t => t.id !== id);
     setTratamentosSalvos(novosTratamentos);
     localStorage.setItem('tratamentos_medicos', JSON.stringify(novosTratamentos));
+    if (view === 'details') setView('home');
+  };
+
+  const encerrarTratamento = (id: string) => {
+    const novosTratamentos = tratamentosSalvos.map(t => {
+      if (t.id === id) {
+        return { 
+          ...t, 
+          status: 'finished' as const,
+          dataFim: new Date().toISOString()
+        };
+      }
+      return t;
+    });
+    setTratamentosSalvos(novosTratamentos);
+    localStorage.setItem('tratamentos_medicos', JSON.stringify(novosTratamentos));
+    if (view === 'details') setView('home');
+  };
+
+  const reativarTratamento = (id: string) => {
+    const novosTratamentos = tratamentosSalvos.map(t => {
+      if (t.id === id) {
+        const { dataFim, ...rest } = t;
+        return { 
+          ...rest, 
+          status: 'active' as const
+        };
+      }
+      return t;
+    });
+    setTratamentosSalvos(novosTratamentos);
+    localStorage.setItem('tratamentos_medicos', JSON.stringify(novosTratamentos));
+    
+    // Update selected treatment and view
+    const updatedTreatment = novosTratamentos.find(t => t.id === id);
+    if (updatedTreatment) {
+      setSelectedTreatment(updatedTreatment);
+      setView('details');
+    }
   };
 
   const startNewTreatment = () => {
     setNovosMedicamentos([]);
     setTratamentoNome('');
+    setTratamentoDataInicio(new Date().toISOString().split('T')[0]);
+    setTratamentoDataFim('');
+    setIsEditingTreatment(false);
+    setSelectedTreatment(null);
     setView('create');
     setShowManualAdd(true);
+  };
+
+  const openTreatmentDetails = (tratamento: TratamentoSalvo) => {
+    setSelectedTreatment(tratamento);
+    setIsEditingTreatment(false);
+    setView('details');
+  };
+
+  const startEditingTreatment = () => {
+    if (!selectedTreatment) return;
+    setTratamentoNome(selectedTreatment.nome);
+    setTratamentoDataInicio(selectedTreatment.data.split('T')[0]);
+    setTratamentoDataFim(selectedTreatment.dataFim ? selectedTreatment.dataFim.split('T')[0] : '');
+    setNovosMedicamentos([...selectedTreatment.medicamentos]);
+    setIsEditingTreatment(true);
+    setView('create');
   };
 
   const tratamentosFiltrados = tratamentosSalvos.filter(t => {
@@ -172,6 +291,8 @@ export default function App() {
     if (t.nome.toLowerCase().includes(termo)) return true;
     return t.medicamentos.some(m => m.nome.toLowerCase().includes(termo));
   });
+
+  const tratamentosAtivos = tratamentosSalvos.filter(t => t.status !== 'finished');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-emerald-100 selection:text-emerald-900 pb-20">
@@ -214,7 +335,10 @@ export default function App() {
               </div>
             </button>
             <button
-              onClick={() => setView('history')}
+              onClick={() => {
+                setTermoBusca('');
+                setView('history');
+              }}
               className={`px-3 sm:px-4 py-1.5 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
                 view === 'history' 
                   ? 'bg-white text-emerald-700 shadow-sm' 
@@ -249,12 +373,12 @@ export default function App() {
               </button>
             </div>
 
-            {tratamentosSalvos.length === 0 ? (
+            {tratamentosAtivos.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
                 <div className="bg-emerald-50 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
                   <Pill className="w-8 h-8 text-emerald-600" />
                 </div>
-                <h3 className="text-lg font-medium text-slate-900 mb-2">Nenhum tratamento registrado</h3>
+                <h3 className="text-lg font-medium text-slate-900 mb-2">Nenhum tratamento ativo</h3>
                 <p className="text-slate-500 max-w-md mx-auto mb-6">
                   Comece adicionando uma nova receita ou relato médico para acompanhar seus medicamentos de forma organizada.
                 </p>
@@ -267,7 +391,7 @@ export default function App() {
               </div>
             ) : (
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {tratamentosSalvos.map((tratamento) => (
+                {tratamentosAtivos.map((tratamento) => (
                   <div key={tratamento.id} className="bg-white rounded-2xl shadow-sm border border-slate-200 hover:border-emerald-200 transition-all hover:shadow-md flex flex-col">
                     <div className="p-5 border-b border-slate-100 flex items-start justify-between">
                       <div>
@@ -275,7 +399,7 @@ export default function App() {
                           {tratamento.nome}
                         </h3>
                         <p className="text-xs text-slate-500 mt-1">
-                          {new Date(tratamento.data).toLocaleDateString('pt-BR')}
+                          {new Date(tratamento.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
                         </p>
                       </div>
                       <div className="bg-emerald-100 text-emerald-700 p-2 rounded-lg">
@@ -298,20 +422,18 @@ export default function App() {
                     </div>
                     <div className="p-4 bg-slate-50 rounded-b-2xl border-t border-slate-100 flex justify-between items-center">
                       <button 
-                        onClick={() => {
-                          setTermoBusca(tratamento.nome);
-                          setView('history');
-                        }}
+                        onClick={() => openTreatmentDetails(tratamento)}
                         className="text-xs font-medium text-emerald-600 hover:text-emerald-700"
                       >
                         Ver detalhes
                       </button>
                       <button 
-                        onClick={() => excluirTratamento(tratamento.id)}
-                        className="text-slate-400 hover:text-red-500 transition-colors p-1"
-                        title="Excluir tratamento"
+                        onClick={() => encerrarTratamento(tratamento.id)}
+                        className="flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-emerald-600 transition-colors px-2 py-1 rounded hover:bg-emerald-50"
+                        title="Encerrar tratamento"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <CheckCircle2 className="w-4 h-4" />
+                        Encerrar
                       </button>
                     </div>
                   </div>
@@ -337,7 +459,7 @@ export default function App() {
               <div className="lg:col-span-1 space-y-6">
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                   <h2 className="text-lg font-semibold text-slate-900 mb-4">Cadastrar Novo</h2>
-                  <div className="space-y-4">
+                  <form onSubmit={(e) => { e.preventDefault(); cadastrarMedicamento(); }} className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Nome do Medicamento</label>
                       <input
@@ -349,14 +471,14 @@ export default function App() {
                       />
                     </div>
                     <button
-                      onClick={cadastrarMedicamento}
+                      type="submit"
                       disabled={!novoMedicamentoNome.trim()}
                       className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg font-medium transition-all"
                     >
                       <Plus className="w-4 h-4" />
                       Cadastrar
                     </button>
-                  </div>
+                  </form>
                 </div>
                 
                 <div className="bg-emerald-50 p-4 rounded-xl text-sm text-emerald-800 border border-emerald-100">
@@ -408,18 +530,29 @@ export default function App() {
         {view === 'create' && (
           <div className="space-y-6">
             <button 
-              onClick={() => setView('home')}
+              onClick={() => {
+                if (isEditingTreatment) {
+                  setView('details');
+                  setIsEditingTreatment(false);
+                } else {
+                  setView('home');
+                }
+              }}
               className="flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors mb-4"
             >
               <ChevronLeft className="w-4 h-4" />
-              Voltar para Início
+              {isEditingTreatment ? 'Cancelar Edição' : 'Voltar para Início'}
             </button>
 
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-2xl font-semibold text-slate-900 mb-2">Novo Tratamento</h2>
+                <h2 className="text-2xl font-semibold text-slate-900 mb-2">
+                  {isEditingTreatment ? 'Editar Tratamento' : 'Novo Tratamento'}
+                </h2>
                 <p className="text-slate-500">
-                  Adicione os medicamentos e detalhes do tratamento manualmente.
+                  {isEditingTreatment 
+                    ? 'Atualize os detalhes e medicamentos do tratamento.'
+                    : 'Adicione os medicamentos e detalhes do tratamento manualmente.'}
                 </p>
               </div>
             </div>
@@ -429,15 +562,48 @@ export default function App() {
               {/* Left Column: Form */}
               <div className="lg:col-span-1 space-y-6">
                 {/* Treatment Name Input */}
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Nome do Tratamento</label>
-                  <input
-                    type="text"
-                    value={tratamentoNome}
-                    onChange={(e) => setTratamentoNome(e.target.value)}
-                    placeholder="Ex: Gripe Inverno 2023"
-                    className="w-full p-3 border border-slate-200 rounded-xl text-base focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
-                  />
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Nome do Tratamento</label>
+                    <input
+                      type="text"
+                      value={tratamentoNome}
+                      onChange={(e) => setTratamentoNome(e.target.value)}
+                      placeholder="Ex: Gripe Inverno 2023"
+                      className="w-full p-3 border border-slate-200 rounded-xl text-base focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Data de Início</label>
+                    <input
+                      type="date"
+                      value={tratamentoDataInicio}
+                      onChange={(e) => {
+                        setTratamentoDataInicio(e.target.value);
+                        setErro('');
+                      }}
+                      className="w-full p-3 border border-slate-200 rounded-xl text-base focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    />
+                  </div>
+                  
+                  {isEditingTreatment && (
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-2">Data de Término (Opcional)</label>
+                      <input
+                        type="date"
+                        min={tratamentoDataInicio}
+                        value={tratamentoDataFim}
+                        onChange={(e) => {
+                          setTratamentoDataFim(e.target.value);
+                          setErro('');
+                        }}
+                        className={`w-full p-3 border rounded-xl text-base focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 ${erro ? 'border-red-300 bg-red-50' : 'border-slate-200'}`}
+                      />
+                      {erro && (
+                        <p className="text-red-500 text-xs mt-1">{erro}</p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Add Medication Form */}
@@ -448,10 +614,11 @@ export default function App() {
                     Adicionar Medicamento
                   </h3>
                   
-                  <div className="space-y-4">
+                  <form onSubmit={(e) => { e.preventDefault(); handleManualAdd(); }} className="space-y-4">
                     <div>
                       <label className="text-xs font-medium text-slate-500 mb-1 block">Nome</label>
                       <input
+                        ref={nameInputRef}
                         list="medications-list"
                         type="text"
                         value={manualMed.nome}
@@ -513,13 +680,13 @@ export default function App() {
                     </div>
 
                     <button
-                      onClick={handleManualAdd}
+                      type="submit"
                       disabled={!manualMed.nome}
                       className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white py-2.5 rounded-xl text-sm font-medium transition-all shadow-sm active:scale-95 mt-2"
                     >
                       Adicionar à Lista
                     </button>
-                  </div>
+                  </form>
                 </div>
               </div>
 
@@ -673,10 +840,102 @@ export default function App() {
                         className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-6 py-3 rounded-xl font-medium transition-all shadow-sm hover:shadow-md active:scale-95"
                       >
                         <Save className="w-5 h-5" />
-                        Salvar Tratamento
+                        {isEditingTreatment ? 'Atualizar Tratamento' : 'Salvar Tratamento'}
                       </button>
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TREATMENT DETAILS VIEW */}
+        {view === 'details' && selectedTreatment && (
+          <div className="space-y-6">
+            <button 
+              onClick={() => setView('home')}
+              className="flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors mb-4"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              Voltar para Início
+            </button>
+
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="p-6 border-b border-slate-100 flex items-start justify-between">
+                <div>
+                  <h2 className="text-2xl font-semibold text-slate-900">{selectedTreatment.nome}</h2>
+                  <div className="flex items-center gap-4 mt-2 text-sm text-slate-500">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4" />
+                      Início: {new Date(selectedTreatment.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                      {selectedTreatment.dataFim && (
+                        <> • Fim: {new Date(selectedTreatment.dataFim).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Pill className="w-4 h-4" />
+                      {selectedTreatment.medicamentos.length} medicamentos
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  {selectedTreatment.status === 'finished' ? (
+                    <button
+                      onClick={() => reativarTratamento(selectedTreatment.id)}
+                      className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-4 py-2 rounded-lg font-medium transition-colors"
+                    >
+                      <Activity className="w-4 h-4" />
+                      Reativar
+                    </button>
+                  ) : (
+                    <button
+                      onClick={startEditingTreatment}
+                      className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-4 py-2 rounded-lg font-medium transition-colors"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                      Editar
+                    </button>
+                  )}
+                  <button
+                    onClick={() => excluirTratamento(selectedTreatment.id)}
+                    className="flex items-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2 rounded-lg font-medium transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Excluir
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6">
+                <h3 className="text-lg font-semibold text-slate-900 mb-4">Medicamentos Prescritos</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {selectedTreatment.medicamentos.map((med, idx) => (
+                    <div key={idx} className="flex items-start gap-4 p-4 rounded-xl border border-slate-100 bg-slate-50/50 hover:border-emerald-100 transition-colors">
+                      <div className="bg-emerald-100 p-2 rounded-lg text-emerald-700 mt-0.5">
+                        <Pill className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-semibold text-slate-900">{med.nome}</span>
+                          <span className="text-[10px] uppercase tracking-wide bg-white border border-slate-200 text-slate-500 px-2 py-0.5 rounded-full">
+                            {med.finalidade}
+                          </span>
+                        </div>
+                        <p className="text-sm text-emerald-700 font-medium mb-2">{med.dosagem}</p>
+                        <div className="grid grid-cols-2 gap-2 text-sm text-slate-600">
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            {med.frequencia}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                            {med.duracao}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -729,19 +988,40 @@ export default function App() {
                       <div>
                         <h3 className="font-semibold text-slate-900">{tratamento.nome}</h3>
                         <p className="text-xs text-slate-500">
-                          Salvo em {new Date(tratamento.data).toLocaleDateString('pt-BR')} às {new Date(tratamento.data).toLocaleTimeString('pt-BR')}
+                          Início em {new Date(tratamento.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                          {tratamento.dataFim && (
+                            <> • Fim em {new Date(tratamento.dataFim).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</>
+                          )}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="bg-emerald-100 text-emerald-700 text-xs font-medium px-2 py-1 rounded-full">
-                          {tratamento.medicamentos.length} medicamentos
+                        {tratamento.status === 'finished' ? (
+                          <span className="bg-slate-100 text-slate-600 text-xs font-medium px-2 py-1 rounded-full flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Encerrado
+                          </span>
+                        ) : (
+                          <span className="bg-emerald-100 text-emerald-700 text-xs font-medium px-2 py-1 rounded-full flex items-center gap-1">
+                            <Activity className="w-3 h-3" />
+                            Em andamento
+                          </span>
+                        )}
+                        <span className="bg-slate-100 text-slate-600 text-xs font-medium px-2 py-1 rounded-full">
+                          {tratamento.medicamentos.length} meds
                         </span>
+                        {tratamento.status === 'finished' && (
+                          <button 
+                            onClick={() => reativarTratamento(tratamento.id)}
+                            className="text-xs font-medium text-emerald-600 hover:text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg transition-colors"
+                          >
+                            Reativar
+                          </button>
+                        )}
                         <button 
-                          onClick={() => excluirTratamento(tratamento.id)}
-                          className="text-slate-400 hover:text-red-500 transition-colors p-1"
-                          title="Excluir"
+                          onClick={() => openTreatmentDetails(tratamento)}
+                          className="text-xs font-medium text-emerald-600 hover:text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg transition-colors"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          Ver detalhes
                         </button>
                       </div>
                     </div>
